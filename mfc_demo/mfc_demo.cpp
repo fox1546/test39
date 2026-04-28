@@ -22,10 +22,14 @@ static int g_boardWidth = 8;
 static int g_boardHeight = 8;
 static int g_numTypes = 5;
 static std::vector<std::vector<int>> g_board;
+static std::set<std::pair<int, int>> g_matchedTiles;
+static bool g_showMatchEffect = false;
 static int g_selectedRow = -1;
 static int g_selectedCol = -1;
 static bool g_gameInitialized = false;
 static int g_score = 0;
+
+#define ANIMATION_DELAY 200
 
 ATOM                MyRegisterClass(HINSTANCE hInstance);
 BOOL                InitInstance(HINSTANCE, int);
@@ -35,7 +39,8 @@ INT_PTR CALLBACK    SettingsDlg(HWND, UINT, WPARAM, LPARAM);
 
 void InitGame();
 void GenerateBoard();
-bool CheckAndRemoveMatches(HWND hWnd);
+bool FindMatches();
+void RemoveMatchedTiles();
 void DropTiles();
 void FillEmptySpaces();
 bool HasPossibleMoves();
@@ -44,6 +49,7 @@ void SwapTiles(int row1, int col1, int row2, int col2);
 bool IsAdjacent(int row1, int col1, int row2, int col2);
 COLORREF GetTileColor(int type);
 void GetBoardOffset(HWND hWnd, int& offsetX, int& offsetY);
+void ShowMatchEffectAndWait(HWND hWnd);
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                      _In_opt_ HINSTANCE hPrevInstance,
@@ -192,9 +198,9 @@ void GenerateBoard()
     }
 }
 
-bool CheckAndRemoveMatches(HWND hWnd)
+bool FindMatches()
 {
-    std::set<std::pair<int, int>> toRemove;
+    g_matchedTiles.clear();
     
     for (int row = 0; row < g_boardHeight; row++)
     {
@@ -213,7 +219,7 @@ bool CheckAndRemoveMatches(HWND hWnd)
             {
                 for (int i = 0; i < count; i++)
                 {
-                    toRemove.insert({row, col + i});
+                    g_matchedTiles.insert({row, col + i});
                 }
             }
         }
@@ -236,7 +242,7 @@ bool CheckAndRemoveMatches(HWND hWnd)
             {
                 for (int i = 0; i < count; i++)
                 {
-                    toRemove.insert({row + i, col});
+                    g_matchedTiles.insert({row + i, col});
                 }
             }
         }
@@ -260,7 +266,7 @@ bool CheckAndRemoveMatches(HWND hWnd)
             {
                 for (int i = 0; i < count; i++)
                 {
-                    toRemove.insert({row + i, col + i});
+                    g_matchedTiles.insert({row + i, col + i});
                 }
             }
         }
@@ -284,25 +290,51 @@ bool CheckAndRemoveMatches(HWND hWnd)
             {
                 for (int i = 0; i < count; i++)
                 {
-                    toRemove.insert({row + i, col - i});
+                    g_matchedTiles.insert({row + i, col - i});
                 }
             }
         }
     }
     
-    if (toRemove.empty())
+    return !g_matchedTiles.empty();
+}
+
+void RemoveMatchedTiles()
+{
+    if (g_matchedTiles.empty())
     {
-        return false;
+        return;
     }
     
-    g_score += (int)toRemove.size() * 10;
+    g_score += (int)g_matchedTiles.size() * 10;
     
-    for (auto& pos : toRemove)
+    for (auto& pos : g_matchedTiles)
     {
         g_board[pos.first][pos.second] = 0;
     }
     
-    return true;
+    g_matchedTiles.clear();
+}
+
+void ShowMatchEffectAndWait(HWND hWnd)
+{
+    if (g_matchedTiles.empty())
+    {
+        return;
+    }
+    
+    g_showMatchEffect = true;
+    
+    for (int i = 0; i < 3; i++)
+    {
+        InvalidateRect(hWnd, NULL, TRUE);
+        UpdateWindow(hWnd);
+        Sleep(ANIMATION_DELAY);
+    }
+    
+    g_showMatchEffect = false;
+    InvalidateRect(hWnd, NULL, TRUE);
+    UpdateWindow(hWnd);
 }
 
 void DropTiles()
@@ -474,8 +506,14 @@ void DrawBoard(HDC hdc, HWND hWnd)
             int x = offsetX + col * CELL_SIZE;
             int y = offsetY + row * CELL_SIZE;
             
+            bool isMatched = g_showMatchEffect && (g_matchedTiles.find({row, col}) != g_matchedTiles.end());
+            
             HBRUSH hBrush;
-            if (g_board[row][col] > 0)
+            if (isMatched)
+            {
+                hBrush = CreateSolidBrush(RGB(255, 255, 255));
+            }
+            else if (g_board[row][col] > 0)
             {
                 hBrush = CreateSolidBrush(GetTileColor(g_board[row][col]));
             }
@@ -493,7 +531,19 @@ void DrawBoard(HDC hdc, HWND hWnd)
             FillRect(hdc, &cellRect, hBrush);
             DeleteObject(hBrush);
             
-            if (g_board[row][col] > 0)
+            if (isMatched)
+            {
+                HPEN hPen = CreatePen(PS_SOLID, 4, RGB(255, 0, 0));
+                HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
+                HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                
+                Rectangle(hdc, x, y, x + CELL_SIZE, y + CELL_SIZE);
+                
+                SelectObject(hdc, hOldBrush);
+                SelectObject(hdc, hOldPen);
+                DeleteObject(hPen);
+            }
+            else if (g_board[row][col] > 0)
             {
                 FrameRect(hdc, &cellRect, (HBRUSH)GetStockObject(BLACK_BRUSH));
             }
@@ -584,25 +634,36 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                     {
                         SwapTiles(g_selectedRow, g_selectedCol, row, col);
                         
-                        bool hasMatches = CheckAndRemoveMatches(hWnd);
+                        bool hasMatches = FindMatches();
                         
                         if (hasMatches)
                         {
+                            ShowMatchEffectAndWait(hWnd);
+                            RemoveMatchedTiles();
+                            
                             InvalidateRect(hWnd, NULL, TRUE);
                             UpdateWindow(hWnd);
+                            Sleep(ANIMATION_DELAY);
                             
-                            while (hasMatches)
+                            while (true)
                             {
                                 DropTiles();
                                 FillEmptySpaces();
                                 InvalidateRect(hWnd, NULL, TRUE);
                                 UpdateWindow(hWnd);
+                                Sleep(ANIMATION_DELAY);
                                 
-                                hasMatches = CheckAndRemoveMatches(hWnd);
+                                hasMatches = FindMatches();
                                 if (hasMatches)
                                 {
+                                    ShowMatchEffectAndWait(hWnd);
+                                    RemoveMatchedTiles();
                                     InvalidateRect(hWnd, NULL, TRUE);
                                     UpdateWindow(hWnd);
+                                }
+                                else
+                                {
+                                    break;
                                 }
                             }
                             
