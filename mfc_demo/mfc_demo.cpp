@@ -29,7 +29,8 @@ static int g_selectedCol = -1;
 static bool g_gameInitialized = false;
 static int g_score = 0;
 
-#define ANIMATION_DELAY 200
+#define ANIMATION_DELAY 400
+#define FLASH_COUNT 4
 
 ATOM                MyRegisterClass(HINSTANCE hInstance);
 BOOL                InitInstance(HINSTANCE, int);
@@ -323,18 +324,18 @@ void ShowMatchEffectAndWait(HWND hWnd)
         return;
     }
     
-    g_showMatchEffect = true;
-    
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < FLASH_COUNT; i++)
     {
+        g_showMatchEffect = true;
         InvalidateRect(hWnd, NULL, TRUE);
         UpdateWindow(hWnd);
         Sleep(ANIMATION_DELAY);
+        
+        g_showMatchEffect = false;
+        InvalidateRect(hWnd, NULL, TRUE);
+        UpdateWindow(hWnd);
+        Sleep(ANIMATION_DELAY / 2);
     }
-    
-    g_showMatchEffect = false;
-    InvalidateRect(hWnd, NULL, TRUE);
-    UpdateWindow(hWnd);
 }
 
 void DropTiles()
@@ -509,11 +510,7 @@ void DrawBoard(HDC hdc, HWND hWnd)
             bool isMatched = g_showMatchEffect && (g_matchedTiles.find({row, col}) != g_matchedTiles.end());
             
             HBRUSH hBrush;
-            if (isMatched)
-            {
-                hBrush = CreateSolidBrush(RGB(255, 255, 255));
-            }
-            else if (g_board[row][col] > 0)
+            if (g_board[row][col] > 0)
             {
                 hBrush = CreateSolidBrush(GetTileColor(g_board[row][col]));
             }
@@ -533,15 +530,25 @@ void DrawBoard(HDC hdc, HWND hWnd)
             
             if (isMatched)
             {
-                HPEN hPen = CreatePen(PS_SOLID, 4, RGB(255, 0, 0));
+                HPEN hPen = CreatePen(PS_SOLID, 6, RGB(255, 255, 0));
                 HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
                 HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
                 
                 Rectangle(hdc, x, y, x + CELL_SIZE, y + CELL_SIZE);
                 
+                HPEN hXPen = CreatePen(PS_SOLID, 4, RGB(255, 0, 0));
+                SelectObject(hdc, hXPen);
+                
+                MoveToEx(hdc, x + 5, y + 5, NULL);
+                LineTo(hdc, x + CELL_SIZE - 5, y + CELL_SIZE - 5);
+                
+                MoveToEx(hdc, x + CELL_SIZE - 5, y + 5, NULL);
+                LineTo(hdc, x + 5, y + CELL_SIZE - 5);
+                
                 SelectObject(hdc, hOldBrush);
                 SelectObject(hdc, hOldPen);
                 DeleteObject(hPen);
+                DeleteObject(hXPen);
             }
             else if (g_board[row][col] > 0)
             {
